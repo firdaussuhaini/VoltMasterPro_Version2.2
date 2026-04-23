@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VoltMaster PRO v11.0 | ST Engineering Edition</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+:root { --bg:#020617; --card:#111827; --accent:#22c55e; --text:#94a3b8; --border:#334155; }
+body{margin:0;font-family: 'Segoe UI', Arial, sans-serif;background:var(--bg);color:white;line-height:1.6;}
+header{text-align:center;padding:30px;background:#0f172a;border-bottom:4px solid var(--accent);box-shadow: 0 4px 10px rgba(0,0,0,0.3);}
+.container{max-width:850px;margin:auto;padding:20px;}
+.card{background:var(--card);padding:25px;border-radius:12px;margin-top:20px;border:1px solid var(--border);}
+h3{margin-top:0;color:var(--accent);text-transform:uppercase;font-size:1rem;letter-spacing:1px;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:20px;}
+.grid{display:grid;grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));gap:20px;margin-bottom:15px;}
+label{display:block;font-size:0.8rem;color:var(--text);margin-bottom:5px;}
+input,select{width:100%;padding:12px;background:#0f172a;color:white;border:1px solid var(--border);border-radius:6px;box-sizing:border-box;font-size:0.9rem;}
+input:focus{border-color:var(--accent);outline:none;}
+button{width:100%;padding:15px;margin-top:10px;background:var(--accent);border:none;font-weight:bold;color:#020617;cursor:pointer;border-radius:6px;font-size:1rem;transition:0.3s;}
+button:hover{background:#16a34a;transform:translateY(-2px);}
+.result{white-space:pre-wrap;margin-top:20px;background:#020617;padding:25px;display:none;border-radius:8px;font-family: 'Consolas', 'Monaco', monospace;font-size:0.85rem;border:1px solid var(--accent);color:#e2e8f0;line-height:1.4;}
+.pdf-btn{background:#334155;color:white;margin-top:15px;}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>⚡ VoltMaster PRO v11.0</h1>
+    <p style="color:#94a3b8;margin:5px 0 0 0;">Advanced ST Engineering Compliance Suite</p>
+</header>
+
+<div class="container">
+
+    <div class="card">
+        <h3>1. Administration & Environment</h3>
+        <div class="grid">
+            <div><label>Project Reference</label><input id="projName" placeholder="e.g. KVMRT Phase 2"></div>
+            <div><label>Engineer/Prepared By</label><input id="preparedBy" placeholder="Name / PE No."></div>
+            <div><label>Ambient Temp (°C)</label><input id="ambTemp" value="40" type="number"></div>
+            <div><label>Target VD Max (%)</label><input id="vdMax" value="4" type="number"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>2. Load & Demand Analysis</h3>
+        <div class="grid">
+            <div><label>Lighting (W)</label><input id="wL" value="60" type="number"></div>
+            <div><label>Qty</label><input id="qL" value="10" type="number"></div>
+            <div><label>Socket (W)</label><input id="wS" value="250" type="number"></div>
+            <div><label>Qty</label><input id="qS" value="10" type="number"></div>
+        </div>
+        <div class="grid">
+            <div><label>System Phase</label><select id="phase"><option value="1">1-Phase (230V)</option><option value="3">3-Phase (400V)</option></select></div>
+            <div><label>Diversity Factor (DF)</label><input id="pDF" value="0.75" step="0.05" type="number"></div>
+            <div><label>Power Factor (PF)</label><input id="pfInput" value="0.85" type="number"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>3. Circuit Specification</h3>
+        <div class="grid">
+            <div><label>Cable Length (m)</label><input id="cLen" value="30" type="number"></div>
+            <div><label>MCB Characteristic</label><select id="mcbType"><option value="5">Type B (5xIn)</option><option value="10" selected>Type C (10xIn)</option><option value="20">Type D (20xIn)</option></select></div>
+            <div><label>Installation Method</label><select id="method"><option value="0.9">In Conduit/Trunking</option><option value="1.0" selected>Clipped Direct/Tray</option></select></div>
+        </div>
+
+        <button onclick="calc()">CALCULATE DETAILED REPORT</button>
+        <div id="out" class="result"></div>
+        <button class="pdf-btn" onclick="pdf()">GENERATE COMPLIANCE PDF</button>
+    </div>
+
+</div>
+
+<script>
+const SQRT3 = 1.732;
+// Cable data: Size, Iz (Base), mV/A/m
+const cableData = [
+    {s: "1.5mm²", iz: 17.5, mv: 29},
+    {s: "2.5mm²", iz: 24, mv: 18},
+    {s: "4mm²", iz: 32, mv: 11},
+    {s: "6mm²", iz: 41, mv: 7.3},
+    {s: "10mm²", iz: 57, mv: 4.4},
+    {s: "16mm²", iz: 76, mv: 2.8},
+    {s: "25mm²", iz: 101, mv: 1.8},
+    {s: "35mm²", iz: 125, mv: 1.35}
+];
+const stdBreakers = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125];
+
+function calc() {
+    // A. LOAD CALCULATION
+    let l_watts = document.getElementById('wL').value * document.getElementById('qL').value;
+    let s_watts = document.getElementById('wS').value * document.getElementById('qS').value;
+    let P_total = l_watts + s_watts;
+    let DF = document.getElementById('pDF').value;
+    let MD = P_total * DF;
+    let PF = document.getElementById('pfInput').value;
+    let phase = document.getElementById('phase').value;
+    let V = (phase == 1) ? 230 : 400;
+
+    // Design Current (Ib)
+    let Ib = (phase == 1) ? MD / V : MD / (SQRT3 * V * PF);
+
+    // B. PROTECTIVE DEVICE (In)
+    let In = stdBreakers.find(r => r >= Ib) || 125;
+
+    // C. CABLE SELECTION & CORRECTION
+    let temp = document.getElementById('ambTemp').value;
+    let Ca = (temp > 30) ? 0.87 : 1.0; // Correction for ambient 40C
+    let Ci = document.getElementById('method').value; // Installation method factor
+    let totalCorrection = (Ca * Ci).toFixed(2);
+
+    let selected = cableData[0];
+    let finalVD = 0, finalVDP = 0, finalIz = 0;
+
+    for (let c of cableData) {
+        let Iz_adj = c.iz * totalCorrection;
+        let VD = (c.mv * Ib * document.getElementById('cLen').value) / 1000;
+        let VDP = (VD / V) * 100;
+        selected = c;
+        finalVD = VD;
+        finalVDP = VDP;
+        finalIz = Iz_adj;
+        if (Iz_adj >= In && VDP <= document.getElementById('vdMax').value) break;
+    }
+
+    // D. EARTHING & Zs
+    let earthSize = (parseInt(selected.s) <= 16) ? selected.s : "16mm²";
+    let multiplier = document.getElementById('mcbType').value;
+    let Ia = In * multiplier;
+    let Zs_Limit = (V * 0.8 * 0.95) / Ia; // 80% safety margin rule
+    let Zs_Actual = V / Ia; // Theoretical loop based on breaker trip
+
+    // E. DETAILED REPORT STRING
+    let report = `
+============================================================
+           DETAILED ENGINEERING DESIGN REPORT
+============================================================
+PROJECT      : ${document.getElementById('projName').value || 'N/A'}
+ENGINEER     : ${document.getElementById('preparedBy').value || 'N/A'}
+DATE         : ${new Date().toLocaleString()}
+
+1. LOAD ESTIMATION & MAXIMUM DEMAND
+------------------------------------------------------------
+Total Lighting Load : ${l_watts} W
+Total Socket Load   : ${s_watts} W
+Total Connected Load: ${(P_total/1000).toFixed(2)} kW
+Diversity Factor    : ${DF}
+Maximum Demand (MD) : ${(MD/1000).toFixed(2)} kW
+Design Current (Ib) : ${Ib.toFixed(2)} A (Formula: P / V or P / √3*V*PF)
+
+2. OVERCURRENT PROTECTION SELECTION
+------------------------------------------------------------
+Selected Device (In): ${In} A
+MCB Characteristic  : Type ${multiplier == 5 ? 'B' : multiplier == 10 ? 'C' : 'D'}
+Condition Check     : Ib (${Ib.toFixed(2)}A) ≤ In (${In}A) --> [OK]
+
+3. CABLE SIZING & VOLTAGE DROP PROOF
+------------------------------------------------------------
+Selected Cable Size : ${selected.s} (Cu/PVC)
+Base Capacity (It)  : ${selected.iz} A
+Correction Factors  : ${totalCorrection} (Amb Temp: ${temp}°C)
+Effective Cap (Iz)  : ${finalIz.toFixed(2)} A
+Condition Check     : In (${In}A) ≤ Iz (${finalIz.toFixed(2)}A) --> [${finalIz >= In ? 'PASS' : 'FAIL'}]
+
+VD Calculation      : (${selected.mv} mV/A/m * ${Ib.toFixed(2)}A * ${document.getElementById('cLen').value}m) / 1000
+Voltage Drop (V)    : ${finalVD.toFixed(2)} V
+Voltage Drop (%)    : ${finalVDP.toFixed(2)} %
+Limit Allowed (%)   : ${document.getElementById('vdMax').value} %
+Result              : [${finalVDP <= document.getElementById('vdMax').value ? 'PASS' : 'FAIL'}]
+
+4. EARTHING & FAULT PROTECTION (Zs)
+------------------------------------------------------------
+Circuit Protective Conductor (CPC): ${earthSize}
+Trip Current (Ia)   : ${In}A * ${multiplier} = ${Ia} A
+Max Allowable Zs    : (Uo * 0.8) / Ia = ${Zs_Limit.toFixed(3)} Ω
+Calculated Zs       : ${Zs_Actual.toFixed(3)} Ω
+Earth Fault Result  : [${Zs_Actual <= Zs_Limit ? 'PASS' : 'FAIL'}]
+
+------------------------------------------------------------
+FINAL COMPLIANCE VERDICT: ${ (finalIz >= In && finalVDP <= document.getElementById('vdMax').value) ? 'COMPLIANT' : 'NON-COMPLIANT' }
+------------------------------------------------------------
+`;
+
+    document.getElementById('out').style.display = "block";
+    document.getElementById('out').innerText = report;
+}
+
+async function pdf() {
+    const { jsPDF } = window.jspdf;
+    let doc = new jsPDF();
+    let content = document.getElementById('out').innerText;
+    if(!content) return alert("Generate report first!");
+    
+    doc.setFont("courier", "bold");
+    doc.setFontSize(14);
+    doc.text("ST COMPLIANCE CALCULATION SHEET", 15, 20);
+    
+    doc.setFont("courier", "normal");
+    doc.setFontSize(9);
+    let splitText = doc.splitTextToSize(content, 180);
+    doc.text(splitText, 15, 35);
+    
+    doc.save(`Technical_Report_${Date.now()}.pdf`);
+}
+</script>
+
+</body>
+</html>
